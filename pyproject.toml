@@ -1,0 +1,28 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "trackexec"
+version = "0.1"
+description = "Record, replay and analyse the execution of python code."
+readme = "README.md"
+license = "BSD-3-Clause"
+license-files = ["LICENSE"]
+authors = [{ name = "WalT developers", email = "walt-contact@univ-grenoble-alpes.fr" }]
+keywords = ["execution", "trace", "tracer", "replay", "debugger", "profiling"]
+requires-python = ">=3.9"
+dependencies = [
+    "numpy>=1.24.3",
+    "numba>=0.58.1",
+    "ttypage>=0.1,<0.2",   # replay tool
+]
+
+[project.urls]
+Homepage = "https://github.com/drakkar-lig/trackexec"
+
+[project.scripts]
+trackexec = "trackexec.cli:run"
+
+[tool.setuptools]
+packages = ["trackexec"]

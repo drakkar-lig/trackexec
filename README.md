@@ -115,3 +115,16 @@ versions, or if no `sys.monitoring` tool id is free, it falls back to
 `monitoring` or `settrace`) allows to force this choice.
 
 trackexec was written for the [WalT project](https://walt-project.liglab.fr).
+
+
+## Development
+
+```
+git clone https://github.com/drakkar-lig/trackexec.git
+cd trackexec
+python3 -m venv .venv
+.venv/bin/pip install -e .
+```
+
+Contributions are welcome: open an issue or a pull request on
+https://github.com/drakkar-lig/trackexec.
