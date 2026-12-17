@@ -59,6 +59,12 @@ recorded), the recorder detects it and records its exact start and end
 timestamps. The time trackexec spends writing the trace files is also
 excluded from the execution times.
 
+A source line executed several times in a row (e.g., a one-line loop or list
+comprehension) is recorded as a single execution. This keeps traces small,
+and avoids steps where nothing seems to happen when replaying them. As a
+result, `Frequency` counts these repetitions as one, and `Average` and `Max`
+are the execution times of the whole series.
+
 The first time a trace is analysed or replayed, trackexec computes an index
 of the source lines executed, which may take hours if the program ran for
 months. This index is saved progressively, in subdirectory
