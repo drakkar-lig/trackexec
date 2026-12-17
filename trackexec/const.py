@@ -15,12 +15,13 @@ MAP_BLOCK_ID_MASK = (NUM_BLOCKS_PER_MAP_FILE - 1)
 # no such file and are considered as version 1.
 TRACE_FORMAT_VERSION = 1
 
-# Version of the cache file "log_sources_index.gz" (computed from the
-# trace by the reader). Previous versions are ignored and recomputed.
-# Version 2 added max durations.
-# Version 3: durations end when functions return, and exclude the time
-# spent writing blocks.
-SOURCES_INDEX_VERSION = 3
+# The sources index is computed from the trace by the reader, and cached in
+# directory "log_sources_index" (see srcindex.py).
+# Files written with a different version are ignored and recomputed:
+# increment the version when changing their format or content, or the number
+# of blocks per segment.
+SOURCES_INDEX_VERSION = 4
+SOURCES_INDEX_SEGMENT_BLOCKS = 50000
 
 # Line numbers start at 1, 0 means unknown.
 LINENO_UNDEFINED = 0

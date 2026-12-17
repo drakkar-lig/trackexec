@@ -59,6 +59,14 @@ recorded), the recorder detects it and records its exact start and end
 timestamps. The time trackexec spends writing the trace files is also
 excluded from the execution times.
 
+The first time a trace is analysed or replayed, trackexec computes an index
+of the source lines executed, which may take hours if the program ran for
+months. This index is saved progressively, in subdirectory
+`log_sources_index` of the trace: if interrupted, the computation resumes
+where it stopped, and if the program is still running, only the new part of
+the trace is indexed next time. If the trace directory is read-only, the
+index is saved in `~/.cache/trackexec` instead.
+
 
 ## Recording a trace
 

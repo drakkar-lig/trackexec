@@ -35,7 +35,6 @@ class LogAbstractManagement:
         self._dir_path = dir_path
         self._log_index_path = dir_path / "log_index"
         self._log_sources_archive_path = dir_path / "log_sources.tar.gz"
-        self._log_sources_index_gz_path = dir_path / "log_sources_index.gz"
         self._log_map_num = 0
         self._format_version_path = dir_path / "format_version"
 

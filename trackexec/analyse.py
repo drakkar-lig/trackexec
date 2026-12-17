@@ -2,7 +2,7 @@ import numpy as np
 import sys
 
 from trackexec.formatting import columnate, format_paragraph
-from trackexec.const import SEC_AS_TS, LINENO_UNDEFINED
+from trackexec.const import SEC_AS_TS
 from trackexec.reader import LogsReader
 
 
@@ -40,11 +40,8 @@ def trackexec_analyse(trackexec_log_dir, num_items, file_id, sort_field):
     for file_id_, lineno, duration in reader.src_running.values():
         location = (file_id_, lineno)
         running_max[location] = max(running_max.get(location, 0), duration)
-    # note: ignore empty entries and unknown line numbers (lineno=0),
-    # which may be found in sources index caches of trackexec <= 0.1.
-    it = ((k[0], k[1], v[1], v[2], 0., max(v[3], running_max.get(k, 0)))
-          for k, v in reader.src_index.items()
-          if k[1] != LINENO_UNDEFINED and (v[1] > 0 or v[2] > 0))
+    it = ((*location, num, cum, 0., max(max_, running_max.get(location, 0)))
+          for location, (num, cum, max_) in reader.src_index.items())
     a = np.fromiter(it, DTYPE).view(np.recarray)
     # restrict to a given file_id if specified
     if file_id is not None:

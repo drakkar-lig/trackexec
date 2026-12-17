@@ -1,30 +1,21 @@
 import gzip
 import numpy as np
-import pickle
 import tarfile
 
-from collections import defaultdict
 from functools import cache
 
 from trackexec.const import (
         MAP_BLOCK_ID_MASK, MAP_BLOCK_ID_SHIFT, OpCodes,
-        SOURCES_INDEX_VERSION, LINENO_UNDEFINED
+        SOURCES_INDEX_SEGMENT_BLOCKS, LINENO_UNDEFINED
 )
 from trackexec.fast import fast_analyse_block
 from trackexec.fast import fast_compute_durations
+from trackexec.srcindex import (
+        IndexingProgress, Segment, SourcesIndexStore
+)
 from trackexec.tools import (
         map_block_dt, index_block_dt, LogAbstractManagement
 )
-
-
-class _SourcesIndexUnpickler(pickle.Unpickler):
-    # Before trackexec became a standalone package, its code was at
-    # walt.server.trackexec, and this module path was saved in the
-    # sources index file of existing traces.
-    def find_class(self, module, name):
-        if module.startswith("walt.server.trackexec."):
-            module = "trackexec." + module[len("walt.server.trackexec."):]
-        return super().find_class(module, name)
 
 
 def _location_keys(file_ids, linenos):
@@ -47,76 +38,74 @@ class LogsReader(LogAbstractManagement):
         self._filenames = None
         self._src_index = None
         self._src_running = None
-
-    @staticmethod
-    def _src_index_value_init():
-        return [set(), 0, 0, 0]
-
-    def _read_sources_index(self):
-        src_index = defaultdict(LogsReader._src_index_value_init)
-        if self._log_sources_index_gz_path.exists():
-            try:
-                with gzip.open(str(self._log_sources_index_gz_path), 'rb') as f_r:
-                    version, next_block_id, saved_index, running = (
-                            _SourcesIndexUnpickler(f_r).load())
-                if version == SOURCES_INDEX_VERSION:
-                    src_index.update(saved_index)
-                    return next_block_id, src_index, running
-            except Exception:
-                pass  # this is just a cache: rebuild it from the trace below
-        return 0, src_index, {}
-
-    def _write_sources_index(self):
-        # note: save a plain dict, not the defaultdict, because pickle
-        # would save a reference to its factory function (with its module
-        # path), making the file harder to read with other code versions.
-        cache_content = pickle.dumps((SOURCES_INDEX_VERSION,
-                                      self.max_block_id+1,
-                                      dict(self._src_index),
-                                      self._src_running))
-        with gzip.open(str(self._log_sources_index_gz_path), 'wb') as f_w:
-            f_w.write(cache_content)
+        self._src_index_store = None
 
     @property
     def src_index(self):
-        # Even if the src index file exists, the trace may be longer now.
-        # Let's point self._block_id to the first block not yet indexed.
-        # Note: the src index file encodes a tuple of 4 values:
-        # 1. SOURCES_INDEX_VERSION
-        # 2. the number of blocks encoded (= the next block_id to encode)
-        # 3. a dictionary {(<fild_id>,<lineno>) -> [
-        #                                set(<block_ids>),
-        #                                <num-occurences>,
-        #                                <cum-duration>,
-        #                                <max-duration>
-        # ]}
-        # 4. the instructions still running at the end of the last block
-        #    encoded (see self.src_running).
+        """Statistics about each source line executed, as a dict
+        {(<file-id>, <lineno>): [<num-occurences>, <cum-duration>,
+                                 <max-duration>]}"""
         if self._src_index is None:
-            saved_block_id = self._block_id
-            next_block_id, self._src_index, self._src_running = (
-                    self._read_sources_index())
-            num_added_blocks = self.max_block_id +1 - next_block_id
-            if num_added_blocks > 0:
-                # Analyse blocks which were added to the trace.
-                self.seek(next_block_id)
-                while True:
-                    block_id = self._block_id
-                    op_num = block_id + num_added_blocks - self.max_block_id
-                    print(f"Updating source index... {op_num}/{num_added_blocks}\r",
-                          end="")
-                    self._index_current_block()
-                    # continue with next block if any
-                    if self.at_last_block():
-                        break
-                    else:
-                        self.next()
-                print()
-                # Update the analysis file
-                self._write_sources_index()
-                # restore context
-                self.seek(saved_block_id)
+            self._load_src_index()
         return self._src_index
+
+    def blocks_containing(self, file_id, lineno):
+        """Sorted ids of the blocks where the given line was executed"""
+        self.src_index  # ensure it is up to date
+        block_ids = self._src_index_store.blocks_containing(file_id, lineno)
+        # if the program is still running, another process may have indexed
+        # blocks which were added to the trace after we opened it.
+        return block_ids[block_ids <= self.max_block_id]
+
+    def _load_src_index(self):
+        # Load the segments of the index saved on disk, and compute the
+        # missing ones. The last one may have to be updated, if the trace
+        # is longer now.
+        num_blocks = self.max_block_id + 1
+        store = SourcesIndexStore(self._dir_path,
+                                  int(self._index_blocks[0]['timestamp']))
+        segments, num_missing_blocks = [], 0
+        for segment_num, start in enumerate(
+                range(0, num_blocks, SOURCES_INDEX_SEGMENT_BLOCKS)):
+            end = min(start + SOURCES_INDEX_SEGMENT_BLOCKS, num_blocks)
+            segment = store.load(segment_num)
+            next_block_id = start if segment is None else segment.next_block_id
+            num_missing_blocks += max(0, end - next_block_id)
+            segments.append((segment, start, end))
+        if num_missing_blocks > 0:
+            store.ensure_can_save()
+        progress = IndexingProgress(num_missing_blocks)
+        src_index = {}
+        running = {}
+        for segment_num, (segment, start, end) in enumerate(segments):
+            if segment is None or segment.next_block_id < end:
+                if segment is not None:
+                    segment = store.load(segment_num, with_blocks=True)
+                if segment is None:
+                    segment = Segment(start, running)
+                self._index_segment(segment, end, progress)
+                store.save(segment_num, segment)
+            running = segment.running
+            for location, (_, num, cum, max_) in segment.items.items():
+                total = src_index.setdefault(location, [0, 0, 0])
+                total[0] += num
+                total[1] += cum
+                total[2] = max(total[2], max_)
+            segments[segment_num] = None  # free memory
+        progress.close()
+        self._src_index_store = store
+        self._src_index, self._src_running = src_index, running
+
+    def _index_segment(self, segment, end, progress):
+        """Index the blocks up to end (excluded) which are missing in the
+        given segment"""
+        saved_block_id = self._block_id
+        for block_id in range(segment.next_block_id, end):
+            self.seek(block_id)
+            self._index_current_block(segment)
+            segment.next_block_id = block_id + 1
+            progress.block_done()
+        self.seek(saved_block_id)
 
     @property
     def filenames(self):
@@ -236,7 +225,7 @@ class LogsReader(LogAbstractManagement):
         # note: block_source_data includes return markers (lineno 0)
         return block_source_data, int(last_ts), bool(ends_with_ts)
 
-    def _index_current_block(self):
+    def _index_current_block(self, segment):
         # note: for performance, (<file-id>, <lineno>) locations are
         # handled as uint32 keys (<file-id> << 16 | <lineno>), and we
         # loop over python lists instead of numpy arrays.
@@ -245,19 +234,19 @@ class LogsReader(LogAbstractManagement):
         # count number of each distinct <file-id>:<lineno> in the block
         keys = _location_keys(bdata.file_id, bdata.lineno)
         arr_unq, arr_cnt = np.unique(keys, return_counts=True)
-        # save in the src index:
+        # save in the segment of the src index:
         # * the fact each <file-id>:<lineno> was found at least once
         #   in the block
         # * add to the total number of occurences of each <file-id>:<lineno>
-        src_index = self._src_index
+        items = segment.items
         for key, cnt in zip(arr_unq.tolist(), arr_cnt.tolist()):
-            src_index_item = src_index[(key >> 16, key & 0xffff)]
-            src_index_item[0].add(block_id)
-            src_index_item[1] += cnt
+            item = items[(key >> 16, key & 0xffff)]
+            item[0].add(block_id)
+            item[1] += cnt
         # compute duration of each <file-id>:<lineno> instruction
         # found in the block or not consumed from the startup stack
         durations, pending = self._compute_durations()
-        self._update_max_durations(durations, pending)
+        self._update_max_durations(segment, durations, pending)
         # for each distinct <file-id>:<lineno>, sum these durations
         # (ignoring zero durations and unknown line numbers)
         selected = ((durations.duration > 0) &
@@ -267,29 +256,29 @@ class LogsReader(LogAbstractManagement):
         arr_unq, arr_inv = np.unique(keys, return_inverse=True)
         cum_duration = np.zeros(len(arr_unq), dtype=np.uint64)
         np.add.at(cum_duration, arr_inv, durations.duration[selected])
-        # update the src index:
+        # update the segment:
         # * add to the cumulated duration of each <file-id>:<lineno>
         for key, duration in zip(arr_unq.tolist(), cum_duration.tolist()):
-            src_index[(key >> 16, key & 0xffff)][2] += duration
+            items[(key >> 16, key & 0xffff)][2] += duration
 
-    def _update_max_durations(self, durations, pending):
+    def _update_max_durations(self, segment, durations, pending):
         # The first rows of durations are the instructions of the startup
         # stack of the block (row i has stack depth i+1); they may be the
         # continuation of instructions still running at the end of the
-        # previous block (self._src_running). Add these durations, for
+        # previous block (segment.running). Add these durations, for
         # computing the full duration of each instruction execution.
         stack_size = len(self._block["stack"])
         # (fetch recarray columns once, accessing rows is slow)
         file_ids, linenos = durations.file_id, durations.lineno
         totals = durations.duration.copy()
-        for depth, (file_id, lineno, partial) in self._src_running.items():
+        for depth, (file_id, lineno, partial) in segment.running.items():
             if depth <= stack_size:
                 if (file_ids[depth-1] == file_id and
                         linenos[depth-1] == lineno):
                     totals[depth-1] += partial
         # instructions still running at the end of this block will
         # continue in the next block
-        self._src_running = {
+        segment.running = {
             depth: info for depth, info in enumerate(zip(
                 file_ids[pending].tolist(),
                 linenos[pending].tolist(),
@@ -308,11 +297,11 @@ class LogsReader(LogAbstractManagement):
         arr_unq, arr_inv = np.unique(keys, return_inverse=True)
         max_duration = np.zeros(len(arr_unq), dtype=np.uint64)
         np.maximum.at(max_duration, arr_inv, totals[done])
-        src_index = self._src_index
+        items = segment.items
         for key, duration in zip(arr_unq.tolist(), max_duration.tolist()):
-            src_index_item = src_index[(key >> 16, key & 0xffff)]
-            if duration > src_index_item[3]:
-                src_index_item[3] = duration
+            item = items[(key >> 16, key & 0xffff)]
+            if duration > item[3]:
+                item[3] = duration
 
     @property
     def src_running(self):

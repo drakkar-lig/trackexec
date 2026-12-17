@@ -1,6 +1,5 @@
 import numpy as np
 
-from collections import defaultdict
 from datetime import datetime, timedelta, date, time as midnight
 from ttypage.code import render_code
 from ttypage import Action, Page, Pager
@@ -63,9 +62,9 @@ class TrackExecPlayer(Pager):
         Pager.__init__(self)
         self._reader = LogsReader(dir_path)
         self._old_display_filename = None
-        self._src_index = None
-        self._breakpoints = set()
-        self._num_breakpoints_per_block_id = defaultdict(int)
+        self._breakpoints = {}  # (file_id, lineno) -> ids of its blocks
+        self._num_breakpoints_per_block_id = np.zeros(
+                self._reader.max_block_id + 1, np.uint32)
         self._block_source_data_idx = 0
         self._update_scrolling = True
         self._help_screen = False
@@ -74,7 +73,7 @@ class TrackExecPlayer(Pager):
     def load(self):
         self._reader.seek(0)
         # force reader to compute source index now
-        self._src_index = self._reader.src_index
+        self._reader.src_index
         self._reader.seek(0)
 
     @property
@@ -86,20 +85,17 @@ class TrackExecPlayer(Pager):
         return self._block_source_data[self._block_source_data_idx]
 
     def _toggle_breakpoint(self, lineno):
-        bp = (self._display_file_id, lineno)
+        bp = (int(self._display_file_id), int(lineno))
         if bp in self._breakpoints:
             # remove bp
-            self._breakpoints.discard(bp)
-            for block_id in self._src_index[bp][0]:
-                self._num_breakpoints_per_block_id[block_id] -= 1
+            block_ids = self._breakpoints.pop(bp)
+            self._num_breakpoints_per_block_id[block_ids] -= 1
         else:
             # add bp
-            valid_line = False
-            for block_id in self._src_index[bp][0]:
-                valid_line = True
-                self._num_breakpoints_per_block_id[block_id] += 1
-            if valid_line:
-                self._breakpoints.add(bp)
+            block_ids = self._reader.blocks_containing(*bp)
+            if len(block_ids) > 0:
+                self._breakpoints[bp] = block_ids
+                self._num_breakpoints_per_block_id[block_ids] += 1
             else:
                 self.show_error(
                     "Invalid breakpoint position: "
