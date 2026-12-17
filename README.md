@@ -127,6 +127,21 @@ slightly larger than needed. If the program is still running, its most
 recent instructions may not be in the trace yet.
 
 
+## Using trackexec with AI agents
+
+Directory `skills/trackexec` contains a skill which teaches AI coding agents
+how to investigate an execution trace with these commands. For instance, to
+install it for Claude Code, from a clone of this repository:
+
+```
+mkdir -p ~/.claude/skills
+cp -r skills/trackexec ~/.claude/skills/
+```
+
+Then ask for instance: "The server was slow at 10:52:29. Its trackexec trace is
+in /path/to/trace. What was it doing?"
+
+
 ## Recording a trace
 
 ### From the command line
