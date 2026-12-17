@@ -176,6 +176,76 @@ def _add_analyse_args(parser):
                              "--num-items and --sort-column)")
 
 
+def _add_window_args(parser):
+    parser.add_argument("trace_dir", type=trace_dir, metavar="TRACE_DIR",
+                        help="directory of the execution trace")
+    parser.add_argument("--from", dest="from_time", metavar="TIME",
+                        help="start of the time window, in local time: "
+                             "[YYYY-MM-DD ]HH:MM:SS[.ffffff] "
+                             "(default: start of the trace)")
+    parser.add_argument("--to", dest="to_time", metavar="TIME",
+                        help="end of the time window, or its duration, such "
+                             "as +500ms, +2s, +3m, +1h (default: end of the "
+                             "trace)")
+    parser.add_argument("--function", metavar="NAME",
+                        help="only show what runs in the functions having "
+                             "this name (e.g. my_method or "
+                             "MyClass.my_method), including the functions "
+                             "they call")
+    parser.add_argument("--depth", type=_positive_int, metavar="N",
+                        help="do not show more than N levels of nested "
+                             "function calls")
+    parser.add_argument("--json", action="store_true",
+                        help="print a JSON document")
+
+
+def _positive_int(s):
+    if not s.isdecimal() or int(s) == 0:
+        raise argparse.ArgumentTypeError(f"not a positive integer: '{s}'")
+    return int(s)
+
+
+def _add_limit_arg(parser, default, what):
+    parser.add_argument("--limit", type=int, default=default, metavar="N",
+                        help=f"show at most N {what} "
+                             f"(default: {default}; 0 for no limit)")
+
+
+def _add_calls_args(parser):
+    _add_window_args(parser)
+    _add_limit_arg(parser, 200, "functions")
+
+
+def _add_path_args(parser):
+    _add_window_args(parser)
+    parser.add_argument("--file", metavar="PATH",
+                        help="only show the lines of the files whose path "
+                             "ends with PATH")
+    _add_limit_arg(parser, 500, "lines")
+
+
+def _calls(parser, args):
+    from trackexec.calls import trackexec_calls
+    _run_query(parser, trackexec_calls, args)
+
+
+def _path(parser, args):
+    from trackexec.path import trackexec_path
+    _run_query(parser, trackexec_path, args)
+
+
+def _run_query(parser, func, args):
+    from trackexec.window import QueryError
+    try:
+        func(args)
+        sys.stdout.flush()
+    except QueryError as e:
+        parser.error(str(e))
+    except BrokenPipeError:
+        # e.g., output piped to head; avoid another error at exit
+        os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
+
+
 def _replay(parser, args):
     from trackexec.player import TrackExecPlayer
     TrackExecPlayer.replay(args.trace_dir)
@@ -200,6 +270,10 @@ SUBCOMMANDS = {
                "replay an execution trace, with a debugger-like interface"),
     "analyse": (_add_analyse_args, _analyse,
                 "find the instructions which consumed the most time"),
+    "calls": (_add_calls_args, _calls,
+              "summarize the function calls of a time window"),
+    "path": (_add_path_args, _path,
+             "list the source lines executed in a time window"),
 }
 
 

@@ -11,7 +11,7 @@ from trackexec.const import (
 from trackexec.fast import fast_analyse_block
 from trackexec.fast import fast_compute_durations
 from trackexec.srcindex import (
-        IndexingProgress, Segment, SourcesIndexStore
+        Progress, Segment, SourcesIndexStore
 )
 from trackexec.tools import (
         map_block_dt, index_block_dt, LogAbstractManagement
@@ -74,7 +74,7 @@ class LogsReader(LogAbstractManagement):
             segments.append((segment, start, end))
         if num_missing_blocks > 0:
             store.ensure_can_save()
-        progress = IndexingProgress(num_missing_blocks)
+        progress = Progress("Updating sources index...", num_missing_blocks)
         src_index = {}
         running = {}
         for segment_num, (segment, start, end) in enumerate(segments):
@@ -180,6 +180,32 @@ class LogsReader(LogAbstractManagement):
         if self._block_decoded is None:
             self._block_decoded = self._read_block()
         return self._block_decoded
+
+    @property
+    def block_events(self):
+        """Same as block_source_data, with return markers: entries with
+        lineno 0, when the function at this stack depth returns"""
+        return self._decoded_block[0]
+
+    @property
+    def block_start_stack(self):
+        """Call stack (file_id, lineno) at the start of the current block"""
+        self._decoded_block  # ensure the block is loaded
+        return self._block["stack"]
+
+    @property
+    def block_timestamps(self):
+        """Timestamp of the start of each block"""
+        return self._index_blocks['timestamp']
+
+    @property
+    def time_range(self):
+        """Timestamps of the start and end of the trace"""
+        saved_block_id = self._block_id
+        self.seek(self.max_block_id)
+        end = self._decoded_block[1]
+        self.seek(saved_block_id)
+        return int(self._index_blocks['timestamp'][0]), end
 
     def at_last_block(self):
         return self._block_id == len(self._index_blocks) - 1
@@ -361,6 +387,24 @@ class LogsReader(LogAbstractManagement):
 
     def next(self):
         self.seek(self._block_id + 1)
+
+    @cache
+    def source_lines(self, file_id):
+        # note: str.splitlines() also splits on other characters (e.g., form
+        # feeds), unlike python when it computes line numbers.
+        source = self.read_source_file(file_id)
+        return source.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+
+    def source_line(self, file_id, lineno):
+        """Text of the given source line, without indentation ("" if it is
+        not found)"""
+        try:
+            lines = self.source_lines(file_id)
+        except UnicodeDecodeError:
+            return ""
+        if 1 <= lineno <= len(lines):
+            return lines[lineno-1].strip()
+        return ""
 
     @cache
     def read_source_file(self, file_id):

@@ -241,11 +241,12 @@ def _format_duration(secs):
     return f"{secs}s"
 
 
-class IndexingProgress:
+class Progress:
     """Report progress on stderr: continuously on a terminal, otherwise
     (e.g., log file) by printing a line from time to time."""
 
-    def __init__(self, num_blocks):
+    def __init__(self, label, num_blocks):
+        self._label = label
         self._num_blocks = num_blocks
         self._num_done = 0
         self._isatty = sys.stderr.isatty()
@@ -263,7 +264,7 @@ class IndexingProgress:
         self._reported = True
         remaining = ((now - self._start) / self._num_done *
                      (self._num_blocks - self._num_done))
-        msg = (f"Updating sources index... {self._num_done}/{self._num_blocks}"
+        msg = (f"{self._label} {self._num_done}/{self._num_blocks}"
                f" blocks, about {_format_duration(remaining)} left")
         if self._isatty:
             print(f"\r{msg}\x1b[K", end="", file=sys.stderr, flush=True)

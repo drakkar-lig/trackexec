@@ -1,8 +1,8 @@
 # trackexec
 
 Record the execution path of python code, then replay it with a
-debugger-like interface, or analyse it to find which instructions took
-the most time.
+debugger-like interface, analyse it to find which instructions took the
+most time, or print what the program was doing at a given time.
 
 The recording is designed to run in production: execution traces are
 compact binary files, and the code you want to trace is selected by
@@ -66,6 +66,59 @@ months. This index is saved progressively, in subdirectory
 where it stopped, and if the program is still running, only the new part of
 the trace is indexed next time. If the trace directory is read-only, the
 index is saved in `~/.cache/trackexec` instead.
+
+
+## Looking at a time window
+
+When a log file tells that something happened at a given time, these
+commands show what the program was doing. They print plain text (or JSON
+with `--json`), so they are also suitable for scripts and AI agents.
+
+```
+trackexec calls TRACE_DIR --from 10:52:29 --to +1s
+```
+
+This summarizes the function calls of the time window as a tree:
+
+```
+     TOTAL       SELF   CALLS  FUNCTION
+    1.000s        0us       0  server/process.py:129 EvProcess.run
+    1.000s  960.964ms       0    common/evloop.py:430 EventLoop.loop
+  16.723ms    5.960ms     282      server/logs.py:215 NetconsoleListener.handle_event
+  10.170ms    6.584ms     282        server/logs.py:86 LogsHub.log  [+3 hidden]
+```
+
+The calls to a function by the same caller are merged. `TOTAL` is the time
+spent in the function during the window, and `SELF` excludes the functions
+it calls (if they are recorded). `CALLS` is 0 if the function was already
+running at the start of the window; resuming a generator counts as a call.
+
+```
+trackexec path TRACE_DIR --from 10:52:29.020 --to +5ms
+```
+
+This lists the source lines executed, in order, as
+`<time> <file>:<line>  <source code>`, after the call stack at the start of
+the window. A line executed several times in a row is only listed once.
+
+Both commands accept these options:
+
+* `--from` and `--to`: a local time `[YYYY-MM-DD ]HH:MM:SS[.ffffff]`; the
+  date is only needed if the trace lasts several days. `--to` may also be a
+  duration (e.g., `+500ms`, `+2s`, `+3m`). The default is the whole trace.
+* `--function NAME`: only show what runs in this function (`my_method` or
+  `MyClass.my_method`), including the functions it calls.
+* `--depth N`: do not show more than N levels of nested calls.
+* `--limit N`: limit the size of the output (default: 200 functions or 500
+  lines, 0 for no limit). When lines are left out, `path` tells which
+  `--from` value to use to continue.
+
+`path` also accepts `--file PATH`, to only show the lines of the files whose
+path ends with PATH.
+
+Most timestamps are estimated (see the previous section), so select a window
+slightly larger than needed. If the program is still running, its most
+recent instructions may not be in the trace yet.
 
 
 ## Recording a trace
